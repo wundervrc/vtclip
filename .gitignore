@@ -1,0 +1,6 @@
+vtclipd
+vtclip
+vtclip-x
+tests/test_text
+*.service
+*.o

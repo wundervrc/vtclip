@@ -1,0 +1,18 @@
+[Unit]
+Description=vtclip X11 clipboard bridge (gamescope/Xwayland <-> console)
+Documentation=https://github.com/wundervrc/vtclip
+
+[Service]
+Type=simple
+ExecStart=@BINDIR@/vtclip-x
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

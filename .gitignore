@@ -4,3 +4,6 @@ vtclip-x
 tests/test_text
 *.service
 *.o
+vtclipd.openrc
+vtclipd.runit
+.ruff_cache/

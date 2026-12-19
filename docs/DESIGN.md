@@ -80,3 +80,22 @@ easy to resurrect stale text. `vtclip-x` therefore:
 * The kernel selection is global: any allowed user can read what any console
   user selected. Only allow the person who sits at the machine.
 * Clipboard contents are never logged; `vtclipd` sets `PR_SET_DUMPABLE=0`.
+
+## Portability notes
+
+* **Privileges.** `vtclipd` has to stay uid 0: it reopens `/dev/tty0` to
+  read the foreground VT's KD mode (an open fd of tty0 stays bound to the VT
+  that was in front when it was opened, and tty0 is often `0600 root`).
+  Since `CAP_SYS_ADMIN` is needed anyway, the useful step is dropping every
+  other capability (bounding set too, when `CAP_SETPCAP` is available) and
+  setting `no_new_privs`. Under systemd that is already true and `capset` is
+  filtered, so it is skipped when the set is already minimal.
+* **Non-Unicode consoles.** The kernel stores the selection one byte per
+  cell when the foreground keyboard is not in `K_UNICODE`. The stage VT is
+  forced to `K_UNICODE`, so text we set is always UTF-8; text selected on a
+  `K_XLATE` VT is not valid UTF-8 and is read as Latin-1.
+* **`/tmp/.X11-unix` may not exist** before the first X server starts on
+  systems without systemd-tmpfiles; `vtclip-x` retries the watch every
+  second until it appears, and again if it is removed.
+* **Compiler flags** are probed (`-fcf-protection` is x86 only), and
+  `make check SANITIZE=` builds the tests without ASan for musl.

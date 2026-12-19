@@ -1,0 +1,7 @@
+#!/bin/sh
+# vtclip console selection broker for runit. Configure allowed users in
+# /etc/conf.d/vtclipd or /etc/default/vtclipd, e.g. VTCLIPD_ARGS="-a alice"
+for f in /etc/conf.d/vtclipd /etc/default/vtclipd; do
+	[ -r "$f" ] && . "$f"
+done
+exec @SBINDIR@/vtclipd $VTCLIPD_ARGS 2>&1

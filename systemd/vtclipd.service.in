@@ -5,11 +5,14 @@ After=systemd-vconsole-setup.service gpm.service
 
 [Service]
 Type=simple
-# Set the allowed users here, e.g. VTCLIPD_ARGS="-a alice"
+# Set the allowed users in one of these, e.g. VTCLIPD_ARGS="-a alice"
 EnvironmentFile=-/etc/conf.d/vtclipd
+EnvironmentFile=-/etc/default/vtclipd
 ExecStart=@SBINDIR@/vtclipd $VTCLIPD_ARGS
 Restart=on-failure
 RestartSec=2
+# Exit status 2 is a configuration error; restarting will not help.
+RestartPreventExitStatus=2
 
 RuntimeDirectory=vtclip
 RuntimeDirectoryMode=0755

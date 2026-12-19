@@ -117,6 +117,7 @@ static struct {
 static struct {
 	struct display d[MAX_DPY];
 	int inotify_fd;
+	int x11_wd; /* -1 while X11_DIR is not watched */
 	int daemon_fd;
 	long long daemon_next_try;
 	long long daemon_backoff;
@@ -936,6 +937,26 @@ static void scan_displays(void)
 	closedir(dir);
 }
 
+/* Starts watching X11_DIR and adds the displays already in it. On systems
+ * without systemd-tmpfiles the directory may only appear when the first X
+ * server starts, so this is retried from the main loop. */
+static bool watch_x11_dir(void)
+{
+	if (g.inotify_fd >= 0) {
+		g.x11_wd = inotify_add_watch(g.inotify_fd, X11_DIR,
+					     IN_CREATE | IN_DELETE | IN_MOVED_TO |
+						     IN_MOVED_FROM | IN_ONLYDIR);
+		if (g.x11_wd < 0)
+			return false;
+	} else if (access(X11_DIR, F_OK) < 0) {
+		return false;
+	} else {
+		g.x11_wd = 0; /* no inotify: scan once */
+	}
+	scan_displays();
+	return true;
+}
+
 static void handle_inotify(void)
 {
 	char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
@@ -944,7 +965,10 @@ static void handle_inotify(void)
 	for (char *p = buf; len > 0 && p < buf + len;) {
 		struct inotify_event *ev = (struct inotify_event *)p;
 
-		if (ev->len) {
+		if (ev->mask & IN_IGNORED) {
+			/* The directory went away; watch_x11_dir() retries. */
+			g.x11_wd = -1;
+		} else if (ev->len) {
 			if (ev->mask & (IN_CREATE | IN_MOVED_TO)) {
 				int n = parse_socket(ev->name);
 
@@ -1167,12 +1191,12 @@ int main(int argc, char **argv)
 	XSetErrorHandler(x_error_handler);
 	XSetIOErrorHandler(x_io_error_handler);
 
+	g.x11_wd = -1;
 	g.inotify_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
-	if (g.inotify_fd < 0 ||
-	    inotify_add_watch(g.inotify_fd, X11_DIR,
-			      IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM) < 0)
-		logmsg("warning: cannot watch %s: %s", X11_DIR, strerror(errno));
-	scan_displays();
+	if (g.inotify_fd < 0)
+		logmsg("warning: inotify: %s", strerror(errno));
+	if (!watch_x11_dir())
+		dbg("%s does not exist yet, waiting for it", X11_DIR);
 	daemon_try_connect();
 
 	while (!quit) {
@@ -1197,6 +1221,8 @@ int main(int argc, char **argv)
 				process_display(d); /* drain Xlib's queue */
 		}
 		daemon_try_connect();
+		if (g.x11_wd < 0)
+			watch_x11_dir(); /* poll timeout is <= 1 s */
 		if (g.inotify_fd >= 0)
 			pfd[n++] = (struct pollfd){ g.inotify_fd, POLLIN, 0 };
 		int daemon_idx = -1;

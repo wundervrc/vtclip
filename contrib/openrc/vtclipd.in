@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# vtclip console selection broker. Configure allowed users in
+# /etc/conf.d/vtclipd, e.g. VTCLIPD_ARGS="-a alice"
+
+description="vtclip console selection broker"
+command="@SBINDIR@/vtclipd"
+command_args="${VTCLIPD_ARGS}"
+command_background=yes
+pidfile="/run/${RC_SVCNAME}.pid"
+error_logger="logger -t vtclipd -p daemon.info"
+
+depend() {
+	after gpm consolefont keymaps
+	use logger
+}

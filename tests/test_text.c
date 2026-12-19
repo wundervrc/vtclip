@@ -251,9 +251,23 @@ static void test_repair(void)
 	REP("", "");
 }
 
+static void test_latin1(void)
+{
+	size_t n;
+	char *u;
+
+	CHECK(vtclip_utf8_valid("caf\xc3\xa9 \xe6\x97\xa5", 9));
+	CHECK(!vtclip_utf8_valid("caf\xe9", 4));
+	CHECK(!vtclip_utf8_valid("\xc3", 1));
+	u = vtclip_latin1_to_utf8("caf\xe9 \xff!", 7, &n);
+	CHECK(u && n == 9 && memcmp(u, "caf\xc3\xa9 \xc3\xbf!", 9) == 0);
+	free(u);
+}
+
 int main(void)
 {
 	test_repair();
+	test_latin1();
 	test_sanitize();
 	test_rows();
 	test_normalize();

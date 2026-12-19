@@ -3,6 +3,7 @@
 #ifndef VTCLIP_TEXT_H
 #define VTCLIP_TEXT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 /* Sanitize untrusted clipboard text before it is drawn on the stage VT.
@@ -45,5 +46,13 @@ size_t vtclip_normalize_kernel(char *buf, size_t len);
  * NUL bytes dropped, invalid sequences replaced by U+FFFD, everything else
  * (including control characters) kept. NULL on allocation failure. */
 char *vtclip_text_repair(const char *in, size_t len, size_t *out_len);
+
+/* True if in[0..len) is entirely valid UTF-8. */
+bool vtclip_utf8_valid(const char *in, size_t len);
+
+/* Returns a malloc'd, NUL terminated UTF-8 copy of Latin-1 text. The kernel
+ * stores the console selection one byte per cell when the foreground
+ * keyboard is not in K_UNICODE mode. NULL on allocation failure. */
+char *vtclip_latin1_to_utf8(const char *in, size_t len, size_t *out_len);
 
 #endif

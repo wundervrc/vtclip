@@ -32,18 +32,65 @@ The kernel has no API to set or read the console selection directly, so
 them and with `vtclipd`, and keeps the text alive after the app that copied
 it exits. Details and kernel notes: [docs/DESIGN.md](docs/DESIGN.md).
 
+## Requirements
+
+* Linux with virtual consoles (`CONFIG_VT`), kernel 4.19 or newer
+* any console selection tool (gpm, consolation) or none at all (just
+  `vtclip get`/`vtclip set`)
+* X11 apps under gamescope, or any other X server running as your user
+* tty62 and tty63 unused (change with `-r`/`-s`)
+
+Build dependencies:
+
+| Distro          | Packages                                         |
+| --------------- | ------------------------------------------------ |
+| Arch            | `base-devel libx11 libxfixes`                    |
+| Debian / Ubuntu | `build-essential pkg-config libx11-dev libxfixes-dev` |
+| Fedora          | `gcc make pkgconf libX11-devel libXfixes-devel`  |
+| Alpine          | `build-base pkgconf libx11-dev libxfixes-dev linux-headers` |
+| Void            | `base-devel pkg-config libX11-devel libXfixes-devel` |
+
 ## Install
 
 ```sh
 make
+make check                   # sanitizer unit tests (SANITIZE= without ASan)
 sudo make install            # /usr/local, override with PREFIX=/usr
+```
+
+Tell the daemon who may use it (the console selection is shared by
+everyone at the machine, so only list people who sit at it). Use
+`/etc/conf.d/vtclipd` or `/etc/default/vtclipd`, whichever your distro
+uses:
+
+```sh
 echo 'VTCLIPD_ARGS="-a YOUR_USER"' | sudo tee /etc/conf.d/vtclipd
+```
+
+### systemd
+
+```sh
+sudo systemctl daemon-reload
 sudo systemctl enable --now vtclipd
 systemctl --user enable --now vtclip-x
 ```
 
-Build deps: a C11 compiler, `pkg-config`, `libx11`, `libxfixes`.
-Run `make check` for the text sanitizer tests (ASan/UBSan).
+### OpenRC, runit and others
+
+```sh
+sudo make install-openrc     # then: rc-update add vtclipd default
+sudo make install-runit      # /etc/sv/vtclipd, then link it into your runsvdir
+```
+
+Anything else: run `vtclipd -a YOUR_USER` as root at boot. Without systemd's
+sandbox the daemon still drops every capability except `CAP_SYS_ADMIN` and
+`CAP_SYS_TTY_CONFIG` and sets `no_new_privs`.
+
+Start `vtclip-x` once per login as your user, e.g. from your shell profile:
+
+```sh
+pgrep -xu "$USER" vtclip-x >/dev/null || setsid -f vtclip-x >/dev/null 2>&1
+```
 
 ## Usage
 
@@ -83,6 +130,14 @@ vtclip watch         # print VT switch events
   in the kernel selection (the kernel cannot tell it from a wrapped line).
 * Tabs become spaces on the console side.
 * Needs tty62 and tty63 to be free (configurable with `-r` and `-s`).
+* While the text is being staged the foreground VT is briefly a VT without
+  a login session, so logind sees your session as inactive for those
+  ~70 ms. Already open devices keep working.
+* `vtclip-x` only talks to X servers whose socket you own, using
+  `$XAUTHORITY` or `~/.Xauthority` if the server wants a cookie. A root
+  owned Xorg is skipped.
+* If your console keyboard is not in Unicode mode (`kbd_mode -u`), text
+  selected there is read as Latin-1.
 
 ## License
 

@@ -339,3 +339,35 @@ char *vtclip_text_repair(const char *in, size_t len, size_t *out_len)
 	*out_len = k;
 	return o;
 }
+
+bool vtclip_utf8_valid(const char *in, size_t len)
+{
+	const unsigned char *s = (const unsigned char *)in;
+
+	for (size_t i = 0; i < len;) {
+		uint32_t cp;
+
+		i += utf8_decode(s + i, len - i, &cp);
+		if (cp == UINT32_MAX)
+			return false;
+	}
+	return true;
+}
+
+char *vtclip_latin1_to_utf8(const char *in, size_t len, size_t *out_len)
+{
+	const unsigned char *s = (const unsigned char *)in;
+	char *o;
+	size_t k = 0;
+
+	if (len > (SIZE_MAX - 1) / 2)
+		return NULL;
+	o = malloc(len * 2 + 1);
+	if (!o)
+		return NULL;
+	for (size_t i = 0; i < len; i++)
+		k += utf8_encode(s[i], o + k);
+	o[k] = '\0';
+	*out_len = k;
+	return o;
+}

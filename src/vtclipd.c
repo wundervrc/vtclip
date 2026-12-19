@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <linux/capability.h>
 #include <linux/kd.h>
 #include <linux/tiocl.h>
 #include <linux/vt.h>
@@ -25,6 +26,7 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <termios.h>
 #include <time.h>
@@ -515,6 +517,21 @@ static void handle_get(struct client *c, bool raw_only)
 		client_send(c, VTCLIP_REP_OK, st.last_set, st.last_set_len);
 	} else {
 		len = vtclip_normalize_kernel(raw, len);
+		if (!vtclip_utf8_valid(raw, len)) {
+			/* Selected on a VT whose keyboard is not in Unicode
+			 * mode: one Latin-1 byte per cell. */
+			size_t ulen;
+			char *u = vtclip_latin1_to_utf8(raw, len, &ulen);
+
+			if (!u) {
+				free(raw);
+				send_err(c, "out of memory");
+				return;
+			}
+			free(raw);
+			raw = u;
+			len = ulen;
+		}
 		client_send(c, VTCLIP_REP_OK, raw, len);
 	}
 	free(raw);
@@ -832,6 +849,56 @@ static int setup_socket(void)
 	return fd;
 }
 
+/* Drops every capability except the two TIOCLINUX/VT ioctls need, and
+ * forbids regaining any. systemd already sandboxes us much further; this
+ * is for other init systems. Done without libcap. */
+static int drop_privileges(void)
+{
+	static const int keep[] = { CAP_SYS_ADMIN, CAP_SYS_TTY_CONFIG };
+	struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+	struct __user_cap_data_struct d[2];
+	uint32_t want[2] = { 0, 0 };
+
+	for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++)
+		want[keep[i] / 32] |= 1u << (keep[i] % 32);
+	/* Bounding set: needs CAP_SETPCAP, which a sandboxing init may
+	 * already have removed (and then also the caps). Best effort. */
+	for (int cap = 0; prctl(PR_CAPBSET_READ, cap, 0, 0, 0) >= 0; cap++)
+		if (!(want[cap / 32] & (1u << (cap % 32))))
+			prctl(PR_CAPBSET_DROP, cap, 0, 0, 0);
+	prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+	if (syscall(SYS_capget, &h, d) < 0) {
+		logmsg("capget: %s", strerror(errno));
+		return -1;
+	}
+	bool minimal = true;
+
+	for (int i = 0; i < 2; i++) {
+		if ((d[i].permitted & ~want[i]) || d[i].inheritable ||
+		    d[i].effective != d[i].permitted)
+			minimal = false;
+		d[i].permitted &= want[i];
+		d[i].effective = d[i].permitted;
+		d[i].inheritable = 0;
+	}
+	/* Already minimal (systemd unit, whose syscall filter also blocks
+	 * capset): nothing to do. */
+	if (!minimal && syscall(SYS_capset, &h, d) < 0) {
+		logmsg("capset: %s", strerror(errno));
+		return -1;
+	}
+	if ((d[0].effective & want[0]) != want[0] ||
+	    (d[1].effective & want[1]) != want[1]) {
+		logmsg("missing CAP_SYS_ADMIN or CAP_SYS_TTY_CONFIG");
+		return -1;
+	}
+	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) {
+		logmsg("no_new_privs: %s", strerror(errno));
+		return -1;
+	}
+	return 0;
+}
+
 static void usage(FILE *f)
 {
 	fprintf(f,
@@ -880,11 +947,24 @@ static int parse_args(int argc, char **argv)
 			break;
 		}
 		case 's':
-			cfg.stage_vt = atoi(optarg);
+		case 'r': {
+			char *end;
+			long v;
+
+			errno = 0;
+			v = strtol(optarg, &end, 10);
+			if (errno || *end || end == optarg || v < 1 ||
+			    v > MAX_NR_CONSOLES) {
+				logmsg("invalid VT number '%s' (1-%d)", optarg,
+				       MAX_NR_CONSOLES);
+				return -1;
+			}
+			if (c == 's')
+				cfg.stage_vt = (int)v;
+			else
+				cfg.reader_vt = (int)v;
 			break;
-		case 'r':
-			cfg.reader_vt = atoi(optarg);
-			break;
+		}
 		case 'v':
 			cfg.verbose = true;
 			break;
@@ -896,8 +976,13 @@ static int parse_args(int argc, char **argv)
 			return -1;
 		}
 	}
-	if (optind != argc || cfg.n_allow == 0) {
+	if (optind != argc) {
 		usage(stderr);
+		return -1;
+	}
+	if (cfg.n_allow == 0) {
+		logmsg("no users allowed: pass -a USER, e.g. set VTCLIPD_ARGS=\"-a "
+		       "yourname\" in /etc/conf.d/vtclipd or /etc/default/vtclipd");
 		return -1;
 	}
 	if (cfg.stage_vt == cfg.reader_vt) {
@@ -952,6 +1037,8 @@ int main(int argc, char **argv)
 	}
 	st.listen_fd = setup_socket();
 	if (st.listen_fd < 0)
+		return 1;
+	if (drop_privileges() < 0)
 		return 1;
 	vt_changed();
 	logmsg("vtclipd ready (stage vt %d, reader vt %d, %d allowed user(s))",
